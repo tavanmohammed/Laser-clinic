@@ -1,7 +1,8 @@
 // src/pages/Admin.jsx
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import servicesData from "../data/servicesData";
+import AdminCatalog from "./AdminCatalog";
+import { useCatalog } from "../hooks/useCatalog";
 
 const API =
   (import.meta.env.VITE_API_URL &&
@@ -77,27 +78,9 @@ function monthGrid(baseYmd) {
 }
 
 function compareHHMM(a = "", b = "") {
-  return a.localeCompare(b);
+  const mins = s => { const m=s.match(/^(\d+):(\d+)\s*(AM|PM)$/i); return m ? (+m[1]%12+(m[3].toUpperCase()==="PM"?12:0))*60+(+m[2]) : 0; };
+  return mins(a)-mins(b);
 }
-
-function parseDurationToMinutes(duration = "") {
-  if (!duration || duration === "Custom") return 30;
-  const match = duration.match(/\d+/);
-  return match ? Number(match[0]) : 30;
-}
-
-const SERVICES = servicesData.map((s) => ({
-  id: s._id || s.id,
-  name: s.name,
-  category: s.category || "General",
-  minutes: parseDurationToMinutes(s.duration),
-  bookingType:
-    (s.category || "").toLowerCase().includes("nail") ? "nails" : "regular",
-  price: s.price ?? 0,
-  rawDuration: s.duration || "",
-}));
-
-const SERVICE_BY_ID = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
 
 function useAuthFetch() {
   return async (url, opts = {}) => {
@@ -168,7 +151,7 @@ function BookingCards({ rows }) {
 
           <div className="mt-1 text-sm">
             <div className="font-medium">{b.name}</div>
-            <div className="text-gray-600">{b.serviceName}</div>
+            <div className="text-gray-600">{b.serviceName} · {b.technicianName || "Alla"}</div>
           </div>
 
           <div className="mt-1 text-xs text-gray-500 space-y-0.5">
@@ -205,7 +188,7 @@ function BookingTable({ rows }) {
               </td>
               <td className="py-2 pr-4">{b.name}</td>
               <td className="py-2 pr-4">
-                {b.serviceCategory} / {b.serviceName}
+                {b.serviceCategory} / {b.serviceName} · {b.technicianName || "Alla"}
                 {b.bookingType === "nails" ? " / nails" : ""}
               </td>
               <td className="py-2 pr-4">
@@ -308,6 +291,12 @@ function DayCell({
 export default function Admin() {
   const navigate = useNavigate();
   const authFetch = useAuthFetch();
+  const [catalogRevision,setCatalogRevision]=useState(0);
+  const { services: treatments, technicians, error:catalogError }=useCatalog(catalogRevision);
+  const SERVICES=useMemo(()=>treatments.map(s=>({...s,id:s._id,minutes:s.durationMinutes,rawDuration:s.duration,bookingType:"regular"})),[treatments]);
+  const SERVICE_BY_ID=useMemo(()=>Object.fromEntries(SERVICES.map(s=>[s.id,s])),[SERVICES]);
+  const [techFilter,setTechFilter]=useState("all");
+  const [qTech,setQTech]=useState("any");
 
   useEffect(() => {
     const token = localStorage.getItem("admintoken");
@@ -373,13 +362,14 @@ export default function Admin() {
   const bookingsByDate = useMemo(() => {
     const map = {};
     for (const b of bookings) {
+      if(techFilter!=="all" && (b.technicianId||"alla")!==techFilter)continue;
       (map[b.date] ||= []).push(b);
     }
     for (const k of Object.keys(map)) {
       map[k].sort((a, b) => compareHHMM(a.time, b.time));
     }
     return map;
-  }, [bookings]);
+  }, [bookings,techFilter]);
 
   const todaysList = bookingsByDate[today] || [];
   const tomorrowsList = bookingsByDate[tomorrow] || [];
@@ -447,7 +437,7 @@ export default function Admin() {
         const bookingType = svc.bookingType || "regular";
   
         const r = await fetch(
-          `${API}/api/bookings/availability?date=${qDate}&serviceId=${qServiceId}&bookingType=${bookingType}`
+          `${API}/api/bookings/availability?date=${qDate}&serviceId=${encodeURIComponent(qServiceId)}&technicianId=${encodeURIComponent(qTech)}&bookingType=${bookingType}`
         );
   
         const data = await r.json();
@@ -462,7 +452,7 @@ export default function Admin() {
         console.error("Availability fetch failed:", error);
       }
     })();
-  }, [qDate, qServiceId]);
+  }, [qDate, qServiceId, qTech, catalogRevision, SERVICES]);
 
   async function saveHours() {
     try {
@@ -498,6 +488,7 @@ export default function Admin() {
         phone: qPhone,
         email: qEmail,
         serviceId: qServiceId,
+        technicianId: qTech,
         serviceName: svc.name,
         serviceCategory: svc.category,
         bookingType: svc.bookingType || "regular",
@@ -548,7 +539,7 @@ export default function Admin() {
         const bookingType = svc?.bookingType || "regular";
       
         const r = await fetch(
-          `${API}/api/bookings/availability?date=${qDate}&serviceId=${qServiceId}&bookingType=${bookingType}`
+          `${API}/api/bookings/availability?date=${qDate}&serviceId=${encodeURIComponent(qServiceId)}&technicianId=${encodeURIComponent(qTech)}&bookingType=${bookingType}`
         );
       
         const data = await r.json();
@@ -620,6 +611,9 @@ export default function Admin() {
       </div>
 
       <div className="max-w-screen-xl mx-auto px-3 sm:px-6 md:px-8 py-4 sm:py-6 space-y-6">
+        <AdminCatalog authFetch={authFetch} onChange={()=>setCatalogRevision(x=>x+1)}/>
+        {catalogError&&<p role="alert">{catalogError}</p>}
+        <label className="block text-sm font-medium">Filter calendar by technician <select className="border rounded-lg p-2" value={techFilter} onChange={e=>setTechFilter(e.target.value)}><option value="all">All technicians</option>{[...new Map([...technicians,...bookings.map(b=>({_id:b.technicianId||"alla",name:b.technicianName||"Alla"}))].map(t=>[t._id,t])).values()].map(t=><option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
         <section className="bg-white rounded-xl shadow">
           <div className="p-4 sm:p-5 text-base sm:text-lg font-semibold">
             Today & Tomorrow
@@ -1030,7 +1024,7 @@ export default function Admin() {
 
               <select
                 value={qServiceId}
-                onChange={(e) => setQServiceId(e.target.value)}
+                onChange={(e) => {setQServiceId(e.target.value);setQTech("any");setQTime("");}}
                 className="border rounded-lg p-3"
               >
                 <option value="">Select service</option>
@@ -1041,6 +1035,7 @@ export default function Admin() {
                 ))}
               </select>
 
+              <select className="border rounded-lg p-3" value={qTech} onChange={e=>{setQTech(e.target.value);setQTime("");}}><option value="any">Any available technician</option>{technicians.filter(t=>!t.serviceIds?.length||t.serviceIds.includes(qServiceId)).map(t=><option key={t._id} value={t._id}>{t.name}</option>)}</select>
               <input
                 type="date"
                 className="border rounded-lg p-3"

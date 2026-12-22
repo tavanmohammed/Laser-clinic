@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import servicesData from "../data/servicesData";
+import { useMemo } from "react";
+import { useCatalog } from "../hooks/useCatalog";
 
 const categoryConfig = {
   "Hair Removal": {
@@ -134,11 +134,7 @@ function CategorySection({ category, services }) {
 }
 
 export default function Services() {
-  const [services, setServices] = useState([]);
-
-  useEffect(() => {
-    setServices(servicesData);
-  }, []);
+  const { services, loading, error } = useCatalog();
 
   const groupedByCategory = useMemo(() => {
     return services.reduce((acc, service) => {
@@ -173,6 +169,8 @@ export default function Services() {
           </p>
         </div>
 
+        {loading && <p>Loading treatments…</p>}
+        {error && <p role="alert">{error}</p>}
         {sortedCategories.map((category) => (
           <CategorySection
             key={category}

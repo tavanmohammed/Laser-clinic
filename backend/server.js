@@ -9,6 +9,8 @@ const authRoutes = require("./routes/authRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const { verifyEmailTransport } = require("./config/email");
 
+const { initCatalog, publicCatalog } = require("./lib/catalog");
+const Booking = require("./models/Booking");
 const app = express();
 
 app.use(
@@ -28,6 +30,7 @@ app.get("/test-route", (req, res) => {
   res.send("backend latest code is live");
 });
 
+app.get("/api/catalog", async (req,res) => { try { res.json(await publicCatalog()); } catch(e) { res.status(500).json({message:"Catalog unavailable"}); } });
 app.use("/api/auth", authRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/admin", adminRoutes);
@@ -35,6 +38,8 @@ app.use("/api/admin", adminRoutes);
 async function startServer() {
   try {
     await connectDB();
+    await Booking.createIndexes();
+    await initCatalog();
     await verifyEmailTransport();
 
     const PORT = process.env.PORT || 4000;
