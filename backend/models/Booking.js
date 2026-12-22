@@ -40,6 +40,12 @@ const bookingSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    technicianId: String,
+    technicianName: String,
+    durationMinutes: Number,
+    requiresLaser: Boolean,
+    endTime: String,
+    resourceKeys: { type: [String], default: undefined },
     date: {
       type: String,
       required: true,
@@ -63,5 +69,7 @@ const bookingSchema = new mongoose.Schema(
 );
 
 bookingSchema.index({ date: 1, time: 1, status: 1 });
+
+bookingSchema.index({ resourceKeys: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("Booking", bookingSchema);

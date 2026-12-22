@@ -4,7 +4,9 @@ const { requireAdmin } = require("../middleware/authMiddleware");
 const Booking = require("../models/Booking");
 const HoursConfig = require("../models/HoursConfig");
 const DayRule = require("../models/DayRule");
-const { getWorkingSlots } = require("../utils/bookingHelpers");
+const engine = require("../lib/bookingEngine");
+const { Service, Technician, serviceInput, techInput } = require("../lib/catalog");
+const { randomUUID } = require("node:crypto");
 
 // ── Auth check ────────────────────────────────────────────────────────────────
 
@@ -38,6 +40,9 @@ router.get("/bookings", requireAdmin, async (req, res) => {
       status: b.status || "confirmed",
       source: b.source || "website",
       price: b.price ?? null,
+      technicianId: b.technicianId || "alla",
+      technicianName: b.technicianName || "Alla",
+      durationMinutes: b.durationMinutes || null,
       createdAt: b.createdAt,
     }));
 
@@ -48,130 +53,29 @@ router.get("/bookings", requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/admin/bookings — create a phone booking
-router.post("/bookings", requireAdmin, async (req, res) => {
-  try {
-    const {
-      name, phone, email, notes,
-      serviceId, serviceName, serviceCategory, bookingType,
-      date, time,
-    } = req.body;
+// Phone bookings and rescheduling use exactly the same resource checks as website bookings.
+function sendError(res,e){if(!e.status)console.error("Admin request:", e.message);return res.status(e.status||500).json({message:e.status?e.message:"Request failed"});}
+router.post("/bookings", requireAdmin, async (req,res)=>{try{res.status(201).json(await engine.create(req.body,"phone"));}catch(e){sendError(res,e);}});
+router.put("/bookings/:id", requireAdmin, async (req,res)=>{try{res.json(await engine.update(req.params.id,req.body));}catch(e){sendError(res,e);}});
+router.delete("/bookings/:id", requireAdmin, async (req,res)=>{try{const deleted=await engine.serialized(()=>Booking.findByIdAndDelete(req.params.id));if(!deleted)return res.status(404).json({message:"Booking not found"});res.json({message:"Deleted successfully"});}catch(e){sendError(res,e);}});
+router.get("/availability", requireAdmin, async(req,res)=>{try{const {availableSlots}=await engine.options({date:req.query.date,serviceId:req.query.serviceId,technicianId:req.query.technicianId});res.json({slots:availableSlots,availableSlots,closed:!availableSlots.length});}catch(e){sendError(res,e);}});
 
-    if (!name || !phone || !serviceName || !date || !time) {
-      return res.status(400).json({ message: "Missing required fields: name, phone, serviceName, date, time" });
-    }
-
-    // Respects DB hours + rules
-    const workingSlots = await getWorkingSlots(date);
-    if (workingSlots.length === 0) {
-      return res.status(400).json({ message: "The clinic is closed on this date" });
-    }
-    if (!workingSlots.includes(time)) {
-      return res.status(400).json({ message: "Invalid time slot for selected date" });
-    }
-
-    const conflict = await Booking.findOne({
-      date,
-      time,
-      status: { $ne: "cancelled" },
-    });
-    if (conflict) {
-      return res.status(400).json({ message: "This time slot is already booked" });
-    }
-
-    const booking = await Booking.create({
-      customerName: name,
-      phone,
-      email: email || "",
-      notes: notes || "",
-      serviceId: serviceId || "",
-      serviceName,
-      serviceCategory: serviceCategory || "",
-      bookingType: bookingType || "regular",
-      category: serviceCategory || "",
-      date,
-      time,
-      source: "phone",
-      status: "confirmed",
-      price: 0,
-    });
-
-    res.status(201).json({
-      _id: booking._id,
-      name: booking.customerName,
-      phone: booking.phone,
-      email: booking.email,
-      serviceName: booking.serviceName,
-      serviceCategory: booking.serviceCategory,
-      bookingType: booking.bookingType,
-      date: booking.date,
-      time: booking.time,
-      status: booking.status,
-      source: booking.source,
-      createdAt: booking.createdAt,
-    });
-  } catch (error) {
-    console.error("admin/bookings POST error:", error.message);
-    res.status(500).json({ message: "Failed to create booking" });
-  }
-});
-
-// PUT /api/admin/bookings/:id
-router.put("/bookings/:id", requireAdmin, async (req, res) => {
-  try {
-    const updated = await Booking.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true, runValidators: true }
-    );
-    if (!updated) return res.status(404).json({ message: "Booking not found" });
-    res.json(updated);
-  } catch (error) {
-    console.error("admin/bookings PUT error:", error.message);
-    res.status(500).json({ message: "Failed to update booking" });
-  }
-});
-
-// DELETE /api/admin/bookings/:id
-router.delete("/bookings/:id", requireAdmin, async (req, res) => {
-  try {
-    const deleted = await Booking.findByIdAndDelete(req.params.id);
-    if (!deleted) return res.status(404).json({ message: "Booking not found" });
-    res.json({ message: "Deleted successfully" });
-  } catch (error) {
-    console.error("admin/bookings DELETE error:", error.message);
-    res.status(500).json({ message: "Failed to delete booking" });
-  }
-});
-
-// ── Availability (for admin phone booking form) ───────────────────────────────
-
-// GET /api/admin/availability?date=YYYY-MM-DD
-router.get("/availability", requireAdmin, async (req, res) => {
-  try {
-    const { date } = req.query;
-    if (!date) return res.status(400).json({ message: "Date is required" });
-
-    const workingSlots = await getWorkingSlots(date);
-
-    if (workingSlots.length === 0) {
-      return res.json({ slots: [], closed: true });
-    }
-
-    const bookings = await Booking.find({
-      date,
-      status: { $ne: "cancelled" },
-    }).select("time");
-
-    const bookedTimes = bookings.map((b) => b.time);
-    const slots = workingSlots.filter((s) => !bookedTimes.includes(s));
-
-    res.json({ slots, closed: false });
-  } catch (error) {
-    console.error("admin/availability error:", error.message);
-    res.status(500).json({ message: "Failed to load availability" });
-  }
-});
+router.get("/catalog",requireAdmin,async(req,res)=>{try{res.json({services:await Service.find().lean(),technicians:await Technician.find().lean()});}catch(e){sendError(res,e);}});
+for(const [route,Model,validate] of [["services",Service,serviceInput],["technicians",Technician,techInput]]){
+ router.post("/"+route,requireAdmin,async(req,res)=>{try{res.status(201).json(await engine.serialized(()=>Model.create({_id:randomUUID(),...validate(req.body)})));}catch(e){sendError(res,e);}});
+ router.put("/"+route+"/:id",requireAdmin,async(req,res)=>{try{
+  const updated=await engine.serialized(async()=>{
+   const old=await Model.findById(req.params.id).lean();if(!old)throw engine.error(404,"Not found");
+   const next=validate({...old,...req.body});if(route==="technicians"&&old._id==="alla"&&!next.active)throw engine.error(400,"Alla is the default technician");
+   return Model.findByIdAndUpdate(old._id,{$set:next},{new:true,runValidators:true});
+  });res.json(updated);
+ }catch(e){sendError(res,e);}});
+ router.delete("/"+route+"/:id",requireAdmin,async(req,res)=>{try{
+  if(route==="technicians"&&req.params.id==="alla")throw engine.error(400,"Alla is the default technician");
+  const updated=await engine.serialized(()=>Model.findByIdAndUpdate(req.params.id,{$set:{active:false}},{new:true}));
+  if(!updated)throw engine.error(404,"Not found");res.json(updated);
+ }catch(e){sendError(res,e);}});
+}
 
 // ── Hours ─────────────────────────────────────────────────────────────────────
 

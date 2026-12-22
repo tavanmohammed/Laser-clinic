@@ -1,19 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import servicesData from "../data/servicesData";
-
-const API_BASE =
-  import.meta.env.VITE_API_URL || "https://laser-clinic-5.onrender.com";
-
-function isSunday(dateString) {
-  if (!dateString) return false;
-  const [year, month, day] = dateString.split("-").map(Number);
-  return new Date(year, month - 1, day).getDay() === 0;
-}
+import { useCatalog, API as API_BASE } from "../hooks/useCatalog";
 
 export default function Booking() {
+  const {services: servicesData, technicians, loading, error} = useCatalog();
   const categories = [...new Set(servicesData.map((item) => item.category))];
+  const [technicianId, setTechnicianId] = useState("any");
 
-  const [selectedCategory, setSelectedCategory] = useState(categories[0] || "");
+  const [selectedCategory, setSelectedCategory] = useState("");
+  useEffect(()=>{if(!selectedCategory && categories.length)setSelectedCategory(categories[0]);},[selectedCategory, categories.join("|")]);
   const [selectedServiceId, setSelectedServiceId] = useState("");
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedTime, setSelectedTime] = useState("");
@@ -30,26 +24,22 @@ export default function Booking() {
 
   const filteredServices = useMemo(() => {
     return servicesData.filter((item) => item.category === selectedCategory);
-  }, [selectedCategory]);
+  }, [selectedCategory, servicesData]);
 
   const selectedService = useMemo(() => {
     return servicesData.find((item) => item._id === selectedServiceId);
-  }, [selectedServiceId]);
+  }, [selectedServiceId, servicesData]);
 
   useEffect(() => {
     setSelectedServiceId("");
+    setTechnicianId("any");
     setSelectedTime("");
   }, [selectedCategory]);
 
   useEffect(() => {
+    const controller = new AbortController();
     async function fetchAvailability() {
-      if (!selectedDate) {
-        setAvailableSlots([]);
-        setSelectedTime("");
-        return;
-      }
-
-      if (isSunday(selectedDate)) {
+      if (!selectedDate || !selectedServiceId) {
         setAvailableSlots([]);
         setSelectedTime("");
         return;
@@ -57,10 +47,11 @@ export default function Booking() {
 
       try {
         setLoadingSlots(true);
+        setAvailableSlots([]);
         setSelectedTime("");
 
         const res = await fetch(
-          `${API_BASE}/api/bookings/availability?date=${selectedDate}`
+          `${API_BASE}/api/bookings/availability?${new URLSearchParams({date:selectedDate,serviceId:selectedServiceId,technicianId})}`, {signal:controller.signal}
         );
 
         if (!res.ok) {
@@ -69,17 +60,19 @@ export default function Booking() {
         }
 
         const data = await res.json();
-        setAvailableSlots(data.availableSlots || []);
+        if (!controller.signal.aborted) setAvailableSlots(data.availableSlots || []);
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("Availability fetch error:", error.message);
         setAvailableSlots([]);
       } finally {
-        setLoadingSlots(false);
+        if (!controller.signal.aborted) setLoadingSlots(false);
       }
     }
 
     fetchAvailability();
-  }, [selectedDate]);
+    return ()=>controller.abort();
+  }, [selectedDate,selectedServiceId,technicianId]);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -121,6 +114,7 @@ export default function Booking() {
         price: selectedService.price ?? 0,
         date: selectedDate,
         time: selectedTime,
+        technicianId,
         source: "website",
       };
 
@@ -137,9 +131,10 @@ export default function Booking() {
         throw new Error(text || "Failed to create booking");
       }
 
-      await res.json();
+      const result = await res.json();
 
-      alert("Booking confirmed!");
+      alert(result.booking?.technicianName ? "Booking confirmed with "+result.booking.technicianName+"!" : "Booking confirmed!");
+      setTechnicianId("any");
 
       setSelectedServiceId("");
       setSelectedDate("");
@@ -178,6 +173,8 @@ export default function Booking() {
               Choose a service
             </h2>
 
+            {loading && <p>Loading treatments…</p>}
+            {error && <p role="alert">{error}</p>}
             <div className="mt-6">
               <label className="block">
                 <span className="mb-2 block text-sm font-medium text-[#4f4f4f]">
@@ -206,7 +203,7 @@ export default function Booking() {
                     <button
                       key={service._id}
                       type="button"
-                      onClick={() => setSelectedServiceId(service._id)}
+                      onClick={() => {setSelectedServiceId(service._id);setTechnicianId("any");setSelectedTime("");}}
                       className={`w-full rounded-2xl border p-4 text-left transition ${
                         selectedServiceId === service._id
                           ? "border-[#f2a482] bg-[#fff7f3]"
@@ -284,6 +281,13 @@ export default function Booking() {
               </div>
 
               <div>
+                <label className="mb-2 block text-sm font-medium text-[#4f4f4f]">Preferred technician</label>
+                <select className="w-full rounded-xl border border-gray-300 px-4 py-3" value={technicianId} onChange={e=>{setTechnicianId(e.target.value);setSelectedTime("");}}>
+                  <option value="any">Any available technician</option>
+                  {technicians.filter(t=>!t.serviceIds?.length||t.serviceIds.includes(selectedServiceId)).map(t=><option key={t._id} value={t._id}>{t.name}</option>)}
+                </select>
+              </div>
+              <div>
                 <label className="mb-2 block text-sm font-medium text-[#4f4f4f]">
                   Preferred date
                 </label>
@@ -298,7 +302,7 @@ export default function Booking() {
                   required
                 />
                 <p className="mt-2 text-sm text-[#6a6a6a]">
-                  Monday–Saturday: 10 AM–8 PM, Sunday: Closed
+                  Available times depend on the technician and treatment.
                 </p>
               </div>
 
@@ -391,7 +395,7 @@ export default function Booking() {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || loading || loadingSlots || !selectedService || !selectedTime}
                 className="w-full rounded-xl bg-[#f2a482] px-6 py-4 text-lg font-medium text-white transition hover:opacity-90 disabled:opacity-60"
               >
                 {submitting ? "Processing booking..." : "Confirm Booking"}

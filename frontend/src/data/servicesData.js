@@ -404,3 +404,5 @@ const servicesData = [
 ];
 
 export default servicesData;
+
+export const serviceImages = { upperLipImg, chinImg, upperLipChinImg, fullFaceImg, fullFaceNeckImg, underarmsImg, bikiniImg, bikiniLineImg, halfArmImg, fullArmImg, halfLegImg, fullLegImg, backLegImg, fullBodyImg, fullBodyFaceImg, classicFacialImg, hydrofacialImg, microdermabrasionImg, acneFacialImg, brighteningFacialImg, facialPackageImg };
