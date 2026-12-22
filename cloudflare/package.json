@@ -1,0 +1,13 @@
+{
+  "name": "laser-clinic-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "wrangler dev",
+    "migrate:local": "wrangler d1 migrations apply laser-clinic-staging --local"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.2"
+  }
+}

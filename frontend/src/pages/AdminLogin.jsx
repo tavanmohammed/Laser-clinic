@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-const API = import.meta.env.VITE_API_URL || "https://laser-clinic-5.onrender.com";
+import { API } from "../hooks/useCatalog";
 
 export default function AdminLogin() {
   const nav = useNavigate();
@@ -68,3 +68,4 @@ export default function AdminLogin() {
     </div>
   );
 }
+
