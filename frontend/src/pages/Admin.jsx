@@ -2,12 +2,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminCatalog from "./AdminCatalog";
-import { useCatalog } from "../hooks/useCatalog";
-
-const API =
-  (import.meta.env.VITE_API_URL &&
-    import.meta.env.VITE_API_URL.replace(/\/$/, "")) ||
-  "https://laser-clinic-5.onrender.com";
+import { useCatalog, API } from "../hooks/useCatalog";
 
 const pad2 = (n) => String(n).padStart(2, "0");
 

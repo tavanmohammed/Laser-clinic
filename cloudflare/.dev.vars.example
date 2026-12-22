@@ -1,0 +1,3 @@
+# LOCAL SYNTHETIC TEST ONLY. Use a new private password and a random JWT secret in hosted staging.
+ADMIN_PASSWORD="LocalTest123!"
+JWT_SECRET="local-test-only-not-production-32-characters"
